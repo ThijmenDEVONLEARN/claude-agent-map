@@ -1,12 +1,12 @@
 // Pure drawing and classifying: no engine calls, so it tests without a session.
 
 export const STATIONS = {
-  files: { x: 200, y: 78, label: 'Files', light: '#2f6fe0', dark: '#6aa5ff' },
-  shell: { x: 262, y: 114, label: 'Shell', light: '#d9640f', dark: '#ff9a4d' },
-  git: { x: 262, y: 186, label: 'Git', light: '#7a4fd0', dark: '#b197fc' },
-  web: { x: 200, y: 222, label: 'Web', light: '#d42a7b', dark: '#ff6fb1' },
-  mcp: { x: 138, y: 186, label: 'MCP', light: '#a77b06', dark: '#f2c744' },
-  skills: { x: 138, y: 114, label: 'Skills', light: '#5b8f0c', dark: '#a8dc4a' },
+  files: { deg: -90, label: 'Files', light: '#2f6fe0', dark: '#7aa7ff' },
+  shell: { deg: -30, label: 'Shell', light: '#c8670f', dark: '#f0a860' },
+  git: { deg: 30, label: 'Git', light: '#7a4fd0', dark: '#b39cff' },
+  web: { deg: 90, label: 'Web', light: '#d42a7b', dark: '#f27ba5' },
+  mcp: { deg: 150, label: 'MCP', light: '#0f8f7a', dark: '#4cc9b0' },
+  skills: { deg: 210, label: 'Skills', light: '#5b8f0c', dark: '#a6cf6b' },
 } as const
 
 export type Station = keyof typeof STATIONS
@@ -19,12 +19,10 @@ export type MapAgent = {
   no: number
   label: string
   status: 'run' | 'wait' | 'done' | 'fail'
-  /** 0 to 1: how full its context window is. */
-  fill: number
+  /** Milliseconds since it started: a new agent fades in, the rest stand still. */
+  age: number
   /** The station it uses now, lit while `isBusy`. */
   at?: Station
-  /** The station it used just before, for the hop arrow. */
-  from?: Station
   isBusy: boolean
 }
 
@@ -33,21 +31,22 @@ export type Scene = {
   selected?: string
   /** The main conversation's own station, lit while `mainBusy`. */
   mainAt?: Station
-  mainFrom?: Station
   mainBusy: boolean
+  /** The clock, so a redrawn map picks up its animations where they were. */
+  now: number
 }
 
-const CX = 200
+export const MAP_W = 480
+export const MAP_H = 300
+const CX = 240
 const CY = 150
-const RING = 118
-/**
- * The part of the drawing in use: with no agents only the stations, so the
- * map fills its box instead of leaving the empty agent ring around it.
- */
-export const viewOf = (agentCount: number) =>
-  agentCount === 0
-    ? { x: 104, y: 54, width: 192, height: 192 }
-    : { x: 40, y: 0, width: 320, height: 300 }
+const INNER = 72
+const OUTER = 124
+const CLAUDE_R = 27
+const NODE_R = 15
+const FLOW_MS = 900
+const PULSE_MS = 2400
+export const ENTER_MS = 700
 
 /** Agents past this many are in the list only: the ring has no room. */
 export const MAX_ON_MAP = 12
@@ -107,134 +106,143 @@ const esc = (text: string) =>
 
 const n = (value: number) => Math.round(value * 10) / 10
 
-/** An agent's seat on the outer ring, never straight behind a station. */
-export const seat = (index: number, count: number) => {
-  let degrees = 30 + (index * 360) / count
-  const within = ((degrees % 60) + 60) % 60
-  if (within < 15) degrees += 15 - within
-  else if (within > 45) degrees -= within - 45
-  const angle = ((degrees - 90) * Math.PI) / 180
+const point = (radius: number, degrees: number) => {
+  const angle = (degrees * Math.PI) / 180
 
-  return { x: n(CX + RING * Math.cos(angle)), y: n(CY + RING * Math.sin(angle)) }
+  return { x: n(CX + radius * Math.cos(angle)), y: n(CY + radius * Math.sin(angle)) }
 }
+
+// Fixed seats between the stations' spokes: a new agent takes the next one
+// and no agent already on the map ever moves.
+const SEATS = [-60, 0, 60, 120, 180, 240, -75, -15, 45, 105, 165, 225]
+
+/** Where agent number `no` sits on the outer ring, for as long as it lives. */
+export const seat = (no: number) => {
+  const degrees = SEATS[(no - 1) % SEATS.length] ?? 0
+
+  return { ...point(OUTER, degrees), degrees }
+}
+
+const tokens = (scheme: 'light' | 'dark') =>
+  Object.entries(STATIONS)
+    .map(([key, s]) => `--s-${key}:${s[scheme]}`)
+    .join(';')
 
 const STYLE = `
-:root{--card:#fff;--fg:#131820;--muted:#5d6675;--line:#d8dde5;--accent:#0e8494;--run:#0e8494;--wait:#b0750f;--done:#1d8a4e;--fail:#c23b2c;${Object.entries(
-  STATIONS,
-)
-  .map(([key, s]) => `--s-${key}:${s.light}`)
-  .join(';')}}
-@media (prefers-color-scheme:dark){:root{--card:#141920;--fg:#e4e9f0;--muted:#8792a3;--line:#2a323e;--accent:#41c6d6;--run:#41c6d6;--wait:#e2b04c;--done:#4cc38a;--fail:#f0705f;${Object.entries(
-  STATIONS,
-)
-  .map(([key, s]) => `--s-${key}:${s.dark}`)
-  .join(';')}}}
-.lbl{font:600 10px ui-monospace,Consolas,monospace;fill:var(--fg);text-anchor:middle}
-.m{fill:var(--muted);font-weight:400}
-.lit{filter:drop-shadow(0 0 5px var(--c))}
-.hop{transform:translateX(calc(var(--d)/2))}
+:root{--bg:#fafafa;--card:#fff;--fg:#16181d;--muted:#6b717c;--faint:#a0a6b0;--line:rgba(0,0,0,.09);--idle:#c9ced6;--claude:#c8603f;--claude-fg:#a8482a;--done:#1d8a4e;--fail:#c23b2c;${tokens('light')}}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1114;--card:#121418;--fg:#e8eaed;--muted:#8b919c;--faint:#565c66;--line:rgba(255,255,255,.07);--idle:#353a43;--claude:#d97757;--claude-fg:#edbfa9;--done:#5dbb8a;--fail:#f0705f;${tokens('dark')}}}
+text{dominant-baseline:central}
+.lbl{font:500 9.5px ui-monospace,Consolas,monospace;letter-spacing:.08em;text-anchor:middle}
+.num{font:500 11px ui-monospace,Consolas,monospace;fill:var(--fg);text-anchor:middle}
+.name{font:500 11.5px ui-sans-serif,system-ui,sans-serif}
 @media (prefers-reduced-motion:no-preference){
-.fly{animation:fly 1.3s ease-in-out infinite alternate}
-.halo{animation:halo 1.8s ease-out infinite;transform-box:fill-box;transform-origin:center}
-.dash{animation:dash 1s linear infinite}
-.glow{animation:glow 1.4s ease-in-out infinite alternate}
-.orbit{animation:spin 6s linear infinite;transform-origin:${CX}px ${CY}px}
-.hop{animation:hop 1.5s ease-in-out infinite}
+.fin{animation:fin ${FLOW_MS}ms linear infinite var(--flow)}
+.fout{animation:fout ${FLOW_MS}ms linear infinite var(--flow)}
+.pulse{animation:pulse ${PULSE_MS}ms ease-out infinite var(--pulse);transform-box:fill-box;transform-origin:center}
+.in{animation:in ${ENTER_MS}ms cubic-bezier(.2,.8,.2,1) both;transform-box:fill-box;transform-origin:center}
+.grow{animation:grow ${ENTER_MS}ms cubic-bezier(.2,.8,.2,1) both}
 }
-@keyframes fly{to{transform:translate(var(--dx),var(--dy))}}
-@keyframes halo{from{transform:scale(1);opacity:.7}to{transform:scale(2.1);opacity:0}}
-@keyframes dash{to{stroke-dashoffset:-12}}
-@keyframes glow{from{opacity:.55}to{opacity:1}}
-@keyframes spin{to{transform:rotate(360deg)}}
-@keyframes hop{0%{transform:translateX(0);opacity:0}20%,75%{opacity:1}100%{transform:translateX(var(--d));opacity:0}}
+@keyframes fin{to{stroke-dashoffset:11}}
+@keyframes fout{to{stroke-dashoffset:-11}}
+@keyframes pulse{from{transform:scale(1);opacity:.7}to{transform:scale(1.6);opacity:0}}
+@keyframes in{from{opacity:0;transform:scale(.5)}}
+@keyframes grow{from{stroke-dashoffset:1}}
 `
 
 const color = (station: Station) => `var(--s-${station})`
 
-// A short arrow that flies from the station just left to the one in use.
-const hop = (from: Station | undefined, to: Station | undefined) => {
-  if (!from || !to || from === to) return ''
-  const a = STATIONS[from]
-  const b = STATIONS[to]
-  const length = Math.hypot(b.x - a.x, b.y - a.y)
-  const degrees = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+const line = (from: { x: number; y: number }, to: { x: number; y: number }, rest: string) =>
+  `<line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke-linecap="round" ${rest}/>`
 
-  return (
-    `<g transform="translate(${a.x} ${a.y}) rotate(${n(degrees)})">` +
-    `<line x1="20" y1="0" x2="${n(length - 20)}" y2="0" stroke="${color(to)}" stroke-width="1" stroke-dasharray="1 4" opacity=".6"/>` +
-    `<g transform="translate(20 0)"><path d="M0-4.5 9 0 0 4.5 2.5 0Z" fill="${color(to)}" class="hop" style="--d:${n(length - 49)}px"/></g></g>`
-  )
-}
-
-/** The whole map as one SVG document: every line ends at Claude. */
+/**
+ * The whole map as one SVG document: every line ends at Claude. Every moving
+ * part runs on the clock (`now`), so a redraw carries on where it was instead
+ * of starting over.
+ */
 export const drawMap = (scene: Scene): string => {
-  const agents = scene.agents.slice(0, MAX_ON_MAP)
+  const agents = scene.agents.slice(-MAX_ON_MAP)
   const busyAt = (station: Station) =>
     (scene.mainBusy && scene.mainAt === station) ||
     agents.some(agent => agent.isBusy && agent.at === station)
   const stations = Object.keys(STATIONS) as Station[]
-  const view = viewOf(agents.length)
-  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view.x} ${view.y} ${view.width} ${view.height}" width="${view.width}" height="${view.height}"><style>${STYLE}</style>`
+  const working =
+    agents.filter(agent => agent.status === 'run').length + (scene.mainBusy ? 1 : 0)
+  const withNames = agents.length <= 6
+  const fresh = (agent: MapAgent) => agent.age < ENTER_MS
+  let out =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MAP_W} ${MAP_H}" width="${MAP_W}" height="${MAP_H}" style="--flow:-${scene.now % FLOW_MS}ms;--pulse:-${scene.now % PULSE_MS}ms"><style>${STYLE}</style>` +
+    `<defs><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r=".9" fill="var(--fg)" opacity=".07"/></pattern>` +
+    `<radialGradient id="glow"><stop offset="0" style="stop-color:var(--claude);stop-opacity:.22"/><stop offset="1" style="stop-color:var(--claude);stop-opacity:0"/></radialGradient></defs>` +
+    `<rect x=".5" y=".5" width="${MAP_W - 1}" height="${MAP_H - 1}" rx="12" fill="var(--bg)" stroke="var(--line)"/>` +
+    `<rect x=".5" y=".5" width="${MAP_W - 1}" height="${MAP_H - 1}" rx="12" fill="url(#dots)"/>` +
+    `<circle cx="${CX}" cy="${CY}" r="${INNER}" fill="none" stroke="var(--line)"/>` +
+    `<circle cx="${CX}" cy="${CY}" r="${OUTER}" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/>`
+  if (working) out += `<circle cx="${CX}" cy="${CY}" r="80" fill="url(#glow)"/>`
 
   for (const key of stations) {
-    const { x, y } = STATIONS[key]
-    const busy = busyAt(key)
-    // MCP is always the dotted line; in use it moves and glows.
-    const dots = key === 'mcp' ? ' stroke-dasharray="2 4"' : ''
-    const cls = busy ? ` class="lit glow${key === 'mcp' ? ' dash' : ''}"` : ''
-    out += `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.6}" stroke-width="${busy ? 3.5 : 1.5}" stroke-linecap="round"${dots}${cls}/>`
-    if (busy)
-      out += `<circle cx="${CX}" cy="${CY}" r="4.5" fill="${color(key)}" class="fly" style="--dx:${x - CX}px;--dy:${y - CY}px"/>`
+    const { deg } = STATIONS[key]
+    const from = point(CLAUDE_R + 1, deg)
+    const to = point(INNER - 6, deg)
+    out += line(from, to, 'stroke="var(--line)"')
+    if (busyAt(key))
+      out += line(from, to, `stroke="${color(key)}" stroke-width="2" stroke-dasharray="5 6" class="fout"`)
   }
 
-  agents.forEach((agent, index) => {
-    const { x, y } = seat(index, agents.length)
+  for (const agent of agents) {
+    const { degrees } = seat(agent.no)
+    const from = point(CLAUDE_R + 1, degrees)
+    const to = point(OUTER - NODE_R - 1, degrees)
+    // A new agent's line grows out of Claude; the rest are drawn as they are.
+    out += line(
+      from,
+      to,
+      fresh(agent)
+        ? `stroke="var(--line)" pathLength="1" stroke-dasharray="1 1" class="grow" style="animation-delay:-${agent.age}ms"`
+        : 'stroke="var(--line)"',
+    )
+    if (agent.isBusy)
+      out += line(from, to, `stroke="${agent.at ? color(agent.at) : 'var(--claude)'}" stroke-width="2" stroke-dasharray="5 6" class="fin"`)
+  }
+
+  for (const key of stations) {
+    const { deg, label } = STATIONS[key]
+    const dot = point(INNER, deg)
+    const text = point(INNER + 24, deg)
+    const busy = busyAt(key)
+    if (busy) out += `<circle cx="${dot.x}" cy="${dot.y}" r="7.5" fill="${color(key)}" opacity=".18"/>`
+    out += `<circle cx="${dot.x}" cy="${dot.y}" r="3.5" fill="${busy ? color(key) : 'var(--idle)'}"/>`
+    out += `<text x="${text.x}" y="${text.y}" class="lbl" fill="${busy ? color(key) : 'var(--faint)'}">${label.toUpperCase()}</text>`
+  }
+
+  if (working)
+    out += `<circle cx="${CX}" cy="${CY}" r="${CLAUDE_R}" fill="none" stroke="var(--claude)" stroke-opacity=".5" class="pulse"/>`
+  out += `<circle cx="${CX}" cy="${CY}" r="${CLAUDE_R + 3}" fill="none" stroke="var(--claude)" stroke-opacity=".08" stroke-width="6"/>`
+  out += `<circle cx="${CX}" cy="${CY}" r="${CLAUDE_R}" fill="var(--card)" stroke="var(--claude)" stroke-opacity=".55"/>`
+  out += `<text x="${CX}" y="${CY}" class="name" text-anchor="middle" font-weight="600" fill="var(--claude-fg)">Claude</text>`
+
+  for (const agent of agents) {
+    const { x, y, degrees } = seat(agent.no)
     const isSelected = agent.id === scene.selected
-    // A working agent's line takes the colour of the station it uses now.
+    // Colour means work: a station's colour while it is used, quiet otherwise.
     const stroke = agent.isBusy
       ? agent.at
         ? color(agent.at)
-        : 'var(--run)'
-      : isSelected
-        ? `var(--${agent.status})`
-        : 'var(--line)'
-    const dots =
-      agent.isBusy && agent.at === 'mcp' ? ' stroke-dasharray="2 4"' : ''
-    const cls = agent.isBusy
-      ? ` class="lit glow${agent.at === 'mcp' ? ' dash' : ''}"`
-      : ''
-    out += `<line x1="${x}" y1="${y}" x2="${CX}" y2="${CY}" style="--c:${stroke}" stroke="var(--c)" stroke-width="${agent.isBusy ? 3.5 : isSelected ? 2 : 1.5}" stroke-linecap="round"${dots}${cls}/>`
-    if (agent.isBusy) {
-      out += `<circle cx="${x}" cy="${y}" r="4.5" fill="${stroke}" class="fly" style="--dx:${n(CX - x)}px;--dy:${n(CY - y)}px"/>`
-      out += hop(agent.from, agent.at)
+        : 'var(--claude)'
+      : agent.status === 'done'
+        ? 'var(--done)'
+        : agent.status === 'fail'
+          ? 'var(--fail)'
+          : 'var(--muted)'
+    out += fresh(agent) ? `<g class="in" style="animation-delay:-${agent.age}ms">` : '<g>'
+    if (agent.isBusy) out += `<circle cx="${x}" cy="${y}" r="${NODE_R + 4}" fill="${stroke}" opacity=".16"/>`
+    out += `<circle cx="${x}" cy="${y}" r="${NODE_R}" fill="var(--card)" stroke="${stroke}" stroke-opacity="${agent.status === 'done' && !agent.isBusy ? 0.55 : 1}" stroke-width="${isSelected ? 2 : 1}"/>`
+    out += `<text x="${x}" y="${y}" class="num">${agent.no}</text>`
+    if (withNames || isSelected) {
+      const right = Math.cos((degrees * Math.PI) / 180) > 0
+      out += `<text x="${n(x + (right ? 23 : -23))}" y="${y}" class="name" text-anchor="${right ? 'start' : 'end'}" fill="${isSelected || agent.isBusy ? 'var(--fg)' : 'var(--muted)'}">${esc(cut(agent.label, 16))}</text>`
     }
-  })
-  if (scene.mainBusy) out += hop(scene.mainFrom, scene.mainAt)
-
-  for (const key of stations) {
-    const { x, y, label } = STATIONS[key]
-    const busy = busyAt(key)
-    out += `<circle cx="${x}" cy="${y}" r="18" fill="var(--card)" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.85}" stroke-width="${busy ? 2.5 : 1.5}"${busy ? ' class="lit"' : ''}/>`
-    out += `<text x="${x}" y="${y + 3}" class="lbl" style="font-size:9px;fill:${color(key)}">${label}</text>`
+    out += '</g>'
   }
-
-  const working = scene.agents.filter(agent => agent.status === 'run').length
-  out += `<circle cx="${CX}" cy="${CY}" r="34" fill="none" stroke="var(--accent)" stroke-width="1" stroke-dasharray="3 9" class="orbit" opacity=".6"/>`
-  out += `<circle cx="${CX}" cy="${CY}" r="28" fill="var(--card)" stroke="var(--accent)" stroke-width="2.5"/>`
-  out += `<text x="${CX}" y="${CY - 1}" class="lbl">CLAUDE</text><text x="${CX}" y="${CY + 11}" class="lbl m" style="font-size:8px">${working} working</text>`
-
-  agents.forEach((agent, index) => {
-    const { x, y } = seat(index, agents.length)
-    const stroke = `var(--${agent.status})`
-    const around = 2 * Math.PI * 16.5
-    const fill = Math.min(1, Math.max(0, agent.fill))
-    if (agent.status === 'run')
-      out += `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="${stroke}" stroke-width="1.5" class="halo"/>`
-    out += `<circle cx="${x}" cy="${y}" r="16.5" fill="none" stroke="${stroke}" stroke-width="2" opacity=".45" stroke-dasharray="${n(around * fill)} ${n(around)}" transform="rotate(-90 ${x} ${y})"/>`
-    out += `<circle cx="${x}" cy="${y}" r="13" fill="var(--card)" stroke="${stroke}" stroke-width="${agent.id === scene.selected ? 3.5 : 2}"/>`
-    out += `<text x="${x}" y="${y + 3.5}" class="lbl">${agent.no}</text>`
-    out += `<text x="${x}" y="${y + (y < CY ? -22 : 31)}" class="lbl${agent.id === scene.selected ? '' : ' m'}">${esc(cut(agent.label, 12))}</text>`
-  })
 
   return `${out}</svg>`
 }

@@ -28,26 +28,33 @@ test('a call is sorted to its station', () => {
   expect(classify('Agent', { description: 'x' }).place).toBe('claude')
 })
 
-test('no agent sits straight behind a station', () => {
-  for (let count = 1; count <= 12; count++)
-    for (let index = 0; index < count; index++) {
-      const { x, y } = seat(index, count)
-      const degrees = (Math.atan2(y - 150, x - 200) * 180) / Math.PI + 90
-      const within = ((degrees % 60) + 60) % 60
-      expect(within > 14 && within < 46).toBe(true)
-    }
+test('no agent sits straight behind a station, and seats never move', () => {
+  const seats = new Set<string>()
+  for (let no = 1; no <= 12; no++) {
+    const { x, y } = seat(no)
+    const degrees = (Math.atan2(y - 150, x - 240) * 180) / Math.PI + 90
+    const within = (((degrees % 60) + 60) % 60 + 0.5) % 60
+    expect(within > 14 && within < 47).toBe(true)
+    seats.add(`${x},${y}`)
+  }
+  expect(seats.size).toBe(12)
+  expect(seat(3)).toEqual(seat(3))
 })
 
-test('the map lights the line in use and dots the MCP one', () => {
-  const svg = drawMap({
+test('the map lights the line in use and keeps its animations on the clock', () => {
+  const scene = {
     agents: [
-      { id: 'a', no: 1, label: '<b>&', status: 'run', fill: 0.5, at: 'mcp', from: 'skills', isBusy: true },
+      { id: 'a', no: 1, label: '<b>&', status: 'run' as const, age: 100, at: 'mcp' as const, isBusy: true },
     ],
     mainBusy: false,
-  })
+    now: 1_800_450,
+  }
+  const svg = drawMap(scene)
 
-  expect(svg.includes('lit glow dash')).toBe(true)
-  expect(svg.includes('class="hop"')).toBe(true)
+  expect(svg.includes('var(--s-mcp)" stroke-width="2" stroke-dasharray="5 6" class="fin"')).toBe(true)
+  expect(svg.includes('--flow:-450ms')).toBe(true)
+  expect(svg.includes('class="in" style="animation-delay:-100ms"')).toBe(true)
+  expect(drawMap({ ...scene, agents: [{ ...scene.agents[0]!, age: 5000 }] }).includes('class="in"')).toBe(false)
   expect(svg.includes('&lt;b&gt;&amp;')).toBe(true)
   expect(svg.includes('<b>')).toBe(false)
 })

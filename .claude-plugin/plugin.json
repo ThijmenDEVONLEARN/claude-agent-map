@@ -1,6 +1,6 @@
 {
   "name": "agent-map",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A live animated map of every agent in the session: what each one is doing, a log, and buttons to open, add or split an agent.",
   "author": { "name": "Thijmen" },
   "license": "MIT"

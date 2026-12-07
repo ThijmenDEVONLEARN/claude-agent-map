@@ -1,6 +1,6 @@
 import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import { classify, drawMap, MAX_ON_MAP, STATIONS, viewOf } from './scene'
+import { classify, drawMap, ENTER_MS, MAP_H, MAP_W, MAX_ON_MAP, STATIONS } from './scene'
 import type { MapAgent, Place, Station } from './scene'
 
 const PANE = 'agent-map'
@@ -23,7 +23,13 @@ type Row = {
 // shortcut: session values live in module variables, so a reload of the mod
 // empties the log; move them to $.state atoms if the log must outlive one.
 let rows: Row[] = []
-const where = new Map<string, { at?: Station; from?: Station }>()
+const where = new Map<string, { at?: Station }>()
+// The map is redrawn only when what it shows changes: an unchanged picture
+// keeps running, while a new one would start its frame over.
+let mapKey = ''
+let mapSvg = ''
+/** When the pane first saw each agent, so a late-noticed one still fades in. */
+const seen = new Map<string, number>()
 let selected: string | undefined
 let isSplitting = false
 
@@ -120,8 +126,7 @@ export const register: Register = on => {
     }
     rows = [...rows, row].slice(-200)
     if (isStation(place)) {
-      const last = where.get(loop)?.at
-      where.set(loop, { at: place, from: last === place ? undefined : last })
+      where.set(loop, { at: place })
     }
     redraw($)
     try {
@@ -149,7 +154,6 @@ export const register: Register = on => {
     const agents = (await $.agent.list()).sort(
       (a, b) => a.startTime - b.startTime,
     )
-    const view = viewOf(Math.min(agents.length, MAX_ON_MAP))
     if (selected && !agents.some(agent => agent.id === selected)) {
       selected = undefined
       isSplitting = false
@@ -167,18 +171,33 @@ export const register: Register = on => {
 
       return by ? nameOf(by) : 'Claude'
     }
+    for (const agent of agents) if (!seen.has(agent.id)) seen.set(agent.id, now)
     const toMapAgent = ({ agent, no }: (typeof numbered)[number]): MapAgent => ({
       id: agent.id,
       no,
       label: nameOf(agent),
       status: STATUS[agent.status],
-      fill: agent.contextWindowSize
-        ? agent.tokenCount / agent.contextWindowSize
-        : 0,
+      age: now - (seen.get(agent.id) ?? now),
       at: where.get(agent.id)?.at,
-      from: where.get(agent.id)?.from,
       isBusy: isBusy(agent.id, now),
     })
+
+    const scene = {
+      // The newest agents take the ring; the list below has them all.
+      agents: numbered.slice(-MAX_ON_MAP).map(toMapAgent),
+      selected,
+      mainAt: where.get(MAIN)?.at,
+      mainBusy: isBusy(MAIN, now),
+      now,
+    }
+    // A new agent counts as one change while it fades in, not as one per draw.
+    const key = JSON.stringify(scene, (field, value) =>
+      field === 'now' ? undefined : field === 'age' ? value < ENTER_MS : value,
+    )
+    if (key !== mapKey) {
+      mapKey = key
+      mapSvg = drawMap(scene)
+    }
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -186,22 +205,15 @@ export const register: Register = on => {
           <elements.Svg
             isInteractive
             width={mapWidth}
-            height={Math.round((mapWidth * view.height) / view.width)}
-            source={drawMap({
-              // The newest agents take the ring; the list below has them all.
-              agents: numbered.slice(-MAX_ON_MAP).map(toMapAgent),
-              selected,
-              mainAt: where.get(MAIN)?.at,
-              mainFrom: where.get(MAIN)?.from,
-              mainBusy: isBusy(MAIN, now),
-            })}
+            height={Math.round((mapWidth * MAP_H) / MAP_W)}
+            source={mapSvg}
             alt={`Map of ${agents.length} agents, ${working.length} working, each linked to Claude and to the station it uses.`}
           />
         )}
 
         <Box flexDirection="column">
           <Text weight="semibold">
-            Agents · {agents.length} total, {working.length} working
+            {agents.length} agents · {working.length} active
           </Text>
           {agents.length === 0 && (
             <Text dimColor>No agents yet. Type a task below to start one.</Text>
