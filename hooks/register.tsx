@@ -5,8 +5,8 @@ import type { MapAgent, Place, Station } from './scene'
 
 const PANE = 'agent-map'
 const MAIN = 'main'
-/** A call stays lit this long after it ends, so a 50 ms read is still seen. */
-const LINGER_MS = 1500
+/** A call stays lit this long after it ends, so a 50 ms read is still seen on the map. */
+const LINGER_MS = 4000
 const LOG_ROWS = 12
 
 type Row = {
@@ -144,6 +144,8 @@ export const register: Register = on => {
     const elements = $.ui.resolve(e)
     const { Box, Text, Button } = elements
     const now = Date.now()
+    // Unsized, the desktop draws the map tiny: fill the pane, about 8 px a column.
+    const mapWidth = Math.min(720, Math.max(320, e.props.bodyColumns * 8 - 16))
     const agents = (await $.agent.list()).sort(
       (a, b) => a.startTime - b.startTime,
     )
@@ -159,6 +161,11 @@ export const register: Register = on => {
       .slice(-LOG_ROWS)
       .reverse()
 
+    const whoOf = (loop: string) => {
+      const by = agents.find(agent => agent.id === loop)
+
+      return by ? nameOf(by) : 'Claude'
+    }
     const toMapAgent = ({ agent, no }: (typeof numbered)[number]): MapAgent => ({
       id: agent.id,
       no,
@@ -177,6 +184,8 @@ export const register: Register = on => {
         {'Svg' in elements && (
           <elements.Svg
             isInteractive
+            width={mapWidth}
+            height={Math.round(mapWidth * 0.75)}
             source={drawMap({
               // The newest agents take the ring; the list below has them all.
               agents: numbered.slice(-MAX_ON_MAP).map(toMapAgent),
@@ -290,7 +299,6 @@ export const register: Register = on => {
           </Text>
           {shown.length === 0 && <Text dimColor>Nothing yet.</Text>}
           {shown.map(row => {
-            const by = agents.find(agent => agent.id === row.loop)
             const tone = row.isError
               ? 'error'
               : row.endedAt === undefined
@@ -302,7 +310,7 @@ export const register: Register = on => {
                 <Text color={tone}>
                   {row.isError ? '✕' : row.endedAt === undefined ? '●' : '·'}
                 </Text>{' '}
-                <Text dimColor>{by ? nameOf(by).slice(0, 14) : 'Claude'}</Text>{' '}
+                <Text dimColor>{whoOf(row.loop).slice(0, 14)}</Text>{' '}
                 {isStation(row.place) ? `${STATIONS[row.place].label}: ` : ''}
                 {row.text} <Text dimColor>{took(row)}</Text>
               </Text>

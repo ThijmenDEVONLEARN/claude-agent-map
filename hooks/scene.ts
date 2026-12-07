@@ -122,7 +122,7 @@ const STYLE = `
   .join(';')}}}
 .lbl{font:600 8.5px ui-monospace,Consolas,monospace;fill:var(--fg);text-anchor:middle}
 .m{fill:var(--muted);font-weight:400}
-.lit{filter:drop-shadow(0 0 3px var(--c))}
+.lit{filter:drop-shadow(0 0 5px var(--c))}
 .hop{transform:translateX(calc(var(--d)/2))}
 @media (prefers-reduced-motion:no-preference){
 .fly{animation:fly 1.3s ease-in-out infinite alternate}
@@ -172,9 +172,9 @@ export const drawMap = (scene: Scene): string => {
     // MCP is always the dotted line; in use it moves and glows.
     const dots = key === 'mcp' ? ' stroke-dasharray="2 4"' : ''
     const cls = busy ? ` class="lit glow${key === 'mcp' ? ' dash' : ''}"` : ''
-    out += `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.35}" stroke-width="${busy ? 2.5 : 1.5}" stroke-linecap="round"${dots}${cls}/>`
+    out += `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.6}" stroke-width="${busy ? 3.5 : 1.5}" stroke-linecap="round"${dots}${cls}/>`
     if (busy)
-      out += `<circle cx="${CX}" cy="${CY}" r="3" fill="${color(key)}" class="fly" style="--dx:${x - CX}px;--dy:${y - CY}px"/>`
+      out += `<circle cx="${CX}" cy="${CY}" r="4.5" fill="${color(key)}" class="fly" style="--dx:${x - CX}px;--dy:${y - CY}px"/>`
   }
 
   agents.forEach((agent, index) => {
@@ -193,9 +193,9 @@ export const drawMap = (scene: Scene): string => {
     const cls = agent.isBusy
       ? ` class="lit glow${agent.at === 'mcp' ? ' dash' : ''}"`
       : ''
-    out += `<line x1="${x}" y1="${y}" x2="${CX}" y2="${CY}" style="--c:${stroke}" stroke="var(--c)" stroke-width="${agent.isBusy ? 2.5 : isSelected ? 2 : 1.5}" stroke-linecap="round"${dots}${cls}/>`
+    out += `<line x1="${x}" y1="${y}" x2="${CX}" y2="${CY}" style="--c:${stroke}" stroke="var(--c)" stroke-width="${agent.isBusy ? 3.5 : isSelected ? 2 : 1.5}" stroke-linecap="round"${dots}${cls}/>`
     if (agent.isBusy) {
-      out += `<circle cx="${x}" cy="${y}" r="3" fill="${stroke}" class="fly" style="--dx:${n(CX - x)}px;--dy:${n(CY - y)}px"/>`
+      out += `<circle cx="${x}" cy="${y}" r="4.5" fill="${stroke}" class="fly" style="--dx:${n(CX - x)}px;--dy:${n(CY - y)}px"/>`
       out += hop(agent.from, agent.at)
     }
   })
@@ -204,8 +204,8 @@ export const drawMap = (scene: Scene): string => {
   for (const key of stations) {
     const { x, y, label } = STATIONS[key]
     const busy = busyAt(key)
-    out += `<circle cx="${x}" cy="${y}" r="15" fill="var(--card)" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.5}" stroke-width="${busy ? 2.5 : 1.5}"${busy ? ' class="lit"' : ''}/>`
-    out += `<text x="${x}" y="${y + 3}" class="lbl" style="font-size:7px;fill:${color(key)}">${label}</text>`
+    out += `<circle cx="${x}" cy="${y}" r="15" fill="var(--card)" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.85}" stroke-width="${busy ? 2.5 : 1.5}"${busy ? ' class="lit"' : ''}/>`
+    out += `<text x="${x}" y="${y + 3}" class="lbl" style="font-size:7.5px;fill:${color(key)}">${label}</text>`
   }
 
   const working = scene.agents.filter(agent => agent.status === 'run').length
