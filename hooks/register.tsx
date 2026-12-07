@@ -1,6 +1,6 @@
 import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import { classify, drawMap, MAX_ON_MAP, STATIONS } from './scene'
+import { classify, drawMap, MAX_ON_MAP, STATIONS, viewOf } from './scene'
 import type { MapAgent, Place, Station } from './scene'
 
 const PANE = 'agent-map'
@@ -145,10 +145,11 @@ export const register: Register = on => {
     const { Box, Text, Button } = elements
     const now = Date.now()
     // Unsized, the desktop draws the map tiny: fill the pane, about 8 px a column.
-    const mapWidth = Math.min(720, Math.max(320, e.props.bodyColumns * 8 - 16))
+    const mapWidth = Math.min(720, Math.max(320, e.props.bodyColumns * 8))
     const agents = (await $.agent.list()).sort(
       (a, b) => a.startTime - b.startTime,
     )
+    const view = viewOf(Math.min(agents.length, MAX_ON_MAP))
     if (selected && !agents.some(agent => agent.id === selected)) {
       selected = undefined
       isSplitting = false
@@ -185,7 +186,7 @@ export const register: Register = on => {
           <elements.Svg
             isInteractive
             width={mapWidth}
-            height={Math.round(mapWidth * 0.75)}
+            height={Math.round((mapWidth * view.height) / view.width)}
             source={drawMap({
               // The newest agents take the ring; the list below has them all.
               agents: numbered.slice(-MAX_ON_MAP).map(toMapAgent),

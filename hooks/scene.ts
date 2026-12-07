@@ -40,6 +40,15 @@ export type Scene = {
 const CX = 200
 const CY = 150
 const RING = 118
+/**
+ * The part of the drawing in use: with no agents only the stations, so the
+ * map fills its box instead of leaving the empty agent ring around it.
+ */
+export const viewOf = (agentCount: number) =>
+  agentCount === 0
+    ? { x: 104, y: 54, width: 192, height: 192 }
+    : { x: 40, y: 0, width: 320, height: 300 }
+
 /** Agents past this many are in the list only: the ring has no room. */
 export const MAX_ON_MAP = 12
 
@@ -120,7 +129,7 @@ const STYLE = `
 )
   .map(([key, s]) => `--s-${key}:${s.dark}`)
   .join(';')}}}
-.lbl{font:600 8.5px ui-monospace,Consolas,monospace;fill:var(--fg);text-anchor:middle}
+.lbl{font:600 10px ui-monospace,Consolas,monospace;fill:var(--fg);text-anchor:middle}
 .m{fill:var(--muted);font-weight:400}
 .lit{filter:drop-shadow(0 0 5px var(--c))}
 .hop{transform:translateX(calc(var(--d)/2))}
@@ -152,8 +161,8 @@ const hop = (from: Station | undefined, to: Station | undefined) => {
 
   return (
     `<g transform="translate(${a.x} ${a.y}) rotate(${n(degrees)})">` +
-    `<line x1="17" y1="0" x2="${n(length - 17)}" y2="0" stroke="${color(to)}" stroke-width="1" stroke-dasharray="1 4" opacity=".6"/>` +
-    `<g transform="translate(17 0)"><path d="M0-4.5 9 0 0 4.5 2.5 0Z" fill="${color(to)}" class="hop" style="--d:${n(length - 43)}px"/></g></g>`
+    `<line x1="20" y1="0" x2="${n(length - 20)}" y2="0" stroke="${color(to)}" stroke-width="1" stroke-dasharray="1 4" opacity=".6"/>` +
+    `<g transform="translate(20 0)"><path d="M0-4.5 9 0 0 4.5 2.5 0Z" fill="${color(to)}" class="hop" style="--d:${n(length - 49)}px"/></g></g>`
   )
 }
 
@@ -164,7 +173,8 @@ export const drawMap = (scene: Scene): string => {
     (scene.mainBusy && scene.mainAt === station) ||
     agents.some(agent => agent.isBusy && agent.at === station)
   const stations = Object.keys(STATIONS) as Station[]
-  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300"><style>${STYLE}</style>`
+  const view = viewOf(agents.length)
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view.x} ${view.y} ${view.width} ${view.height}" width="${view.width}" height="${view.height}"><style>${STYLE}</style>`
 
   for (const key of stations) {
     const { x, y } = STATIONS[key]
@@ -204,26 +214,26 @@ export const drawMap = (scene: Scene): string => {
   for (const key of stations) {
     const { x, y, label } = STATIONS[key]
     const busy = busyAt(key)
-    out += `<circle cx="${x}" cy="${y}" r="15" fill="var(--card)" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.85}" stroke-width="${busy ? 2.5 : 1.5}"${busy ? ' class="lit"' : ''}/>`
-    out += `<text x="${x}" y="${y + 3}" class="lbl" style="font-size:7.5px;fill:${color(key)}">${label}</text>`
+    out += `<circle cx="${x}" cy="${y}" r="18" fill="var(--card)" style="--c:${color(key)}" stroke="var(--c)" stroke-opacity="${busy ? 1 : 0.85}" stroke-width="${busy ? 2.5 : 1.5}"${busy ? ' class="lit"' : ''}/>`
+    out += `<text x="${x}" y="${y + 3}" class="lbl" style="font-size:9px;fill:${color(key)}">${label}</text>`
   }
 
   const working = scene.agents.filter(agent => agent.status === 'run').length
-  out += `<circle cx="${CX}" cy="${CY}" r="30" fill="none" stroke="var(--accent)" stroke-width="1" stroke-dasharray="3 9" class="orbit" opacity=".6"/>`
-  out += `<circle cx="${CX}" cy="${CY}" r="24" fill="var(--card)" stroke="var(--accent)" stroke-width="2.5"/>`
-  out += `<text x="${CX}" y="${CY - 1}" class="lbl">CLAUDE</text><text x="${CX}" y="${CY + 9}" class="lbl m" style="font-size:7px">${working} working</text>`
+  out += `<circle cx="${CX}" cy="${CY}" r="34" fill="none" stroke="var(--accent)" stroke-width="1" stroke-dasharray="3 9" class="orbit" opacity=".6"/>`
+  out += `<circle cx="${CX}" cy="${CY}" r="28" fill="var(--card)" stroke="var(--accent)" stroke-width="2.5"/>`
+  out += `<text x="${CX}" y="${CY - 1}" class="lbl">CLAUDE</text><text x="${CX}" y="${CY + 11}" class="lbl m" style="font-size:8px">${working} working</text>`
 
   agents.forEach((agent, index) => {
     const { x, y } = seat(index, agents.length)
     const stroke = `var(--${agent.status})`
-    const around = 2 * Math.PI * 14.5
+    const around = 2 * Math.PI * 16.5
     const fill = Math.min(1, Math.max(0, agent.fill))
     if (agent.status === 'run')
-      out += `<circle cx="${x}" cy="${y}" r="11" fill="none" stroke="${stroke}" stroke-width="1.5" class="halo"/>`
-    out += `<circle cx="${x}" cy="${y}" r="14.5" fill="none" stroke="${stroke}" stroke-width="2" opacity=".45" stroke-dasharray="${n(around * fill)} ${n(around)}" transform="rotate(-90 ${x} ${y})"/>`
-    out += `<circle cx="${x}" cy="${y}" r="11" fill="var(--card)" stroke="${stroke}" stroke-width="${agent.id === scene.selected ? 3.5 : 2}"/>`
-    out += `<text x="${x}" y="${y + 3}" class="lbl" style="font-size:8px">${agent.no}</text>`
-    out += `<text x="${x}" y="${y + (y < CY ? -19 : 27)}" class="lbl${agent.id === scene.selected ? '' : ' m'}">${esc(cut(agent.label, 14))}</text>`
+      out += `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="${stroke}" stroke-width="1.5" class="halo"/>`
+    out += `<circle cx="${x}" cy="${y}" r="16.5" fill="none" stroke="${stroke}" stroke-width="2" opacity=".45" stroke-dasharray="${n(around * fill)} ${n(around)}" transform="rotate(-90 ${x} ${y})"/>`
+    out += `<circle cx="${x}" cy="${y}" r="13" fill="var(--card)" stroke="${stroke}" stroke-width="${agent.id === scene.selected ? 3.5 : 2}"/>`
+    out += `<text x="${x}" y="${y + 3.5}" class="lbl">${agent.no}</text>`
+    out += `<text x="${x}" y="${y + (y < CY ? -22 : 31)}" class="lbl${agent.id === scene.selected ? '' : ' m'}">${esc(cut(agent.label, 12))}</text>`
   })
 
   return `${out}</svg>`
